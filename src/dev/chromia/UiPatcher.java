@@ -315,7 +315,7 @@ public final class UiPatcher {
         final int gesture = navGestureInset(root);
         int gap = dp(root, c.isFloating() ? Math.max(c.insetDp, 10) : c.insetDp);
         // 玻璃卡离屏幕底留一点距离，浮起来才有卡片的感觉；留太多会露出一条窗口底色。
-        int vm = c.isFloating() ? dp(root, c.slim ? 2 : 14) + gesture : 0;
+        int vm = c.isFloating() ? dp(root, c.slim ? 20 : 14) + gesture : 0;
         View pill = ctrl;                     // control_container 的 layoutParams 稳定，Chrome 不会每帧重置
 
         // 2.1 极简模式：整条横贯的胶囊显得又厚又重，"背后是黑"就特别明显。
