@@ -39,6 +39,7 @@ public final class Config {
     public static final String K_DEBUG = "debug";
     public static final String K_SLIM = "slim";                // 极简：底栏收成右侧一枚小控件
     public static final String K_SAFARI = "safari";            // Safari 式两行：地址在上、按钮行在下
+    public static final String K_LSP = "lsp";                  // LSPosed 管理器式：整条贴底、直角、不透明表面色
 
     public int pos = 0;
     public int heightDp = 56;
@@ -61,6 +62,7 @@ public final class Config {
     public boolean scrollHide = true;
     public boolean slim = false;
     public boolean safari = false;
+    public boolean lsp = false;
     public boolean debug = false;
 
     public boolean isBottom() {
@@ -80,7 +82,7 @@ public final class Config {
         return pos + "|" + heightDp + "|" + color + "|" + radiusDp + "|" + insetDp + "|" + urlSp + "|"
                 + avoid + "|" + autoTint + "|" + hideHome + "|" + hideNewTab + "|" + hideTabSwitcher + "|"
                 + hideLock + "|" + hideHairline + "|" + hideProgress + "|" + immersive + "|" + scrollHide
-                + "|" + slim + "|" + safari;
+                + "|" + slim + "|" + safari + "|" + lsp;
     }
 
     private static volatile Config cached;
@@ -111,6 +113,7 @@ public final class Config {
         c.scrollHide = i.getBooleanExtra("scroll_hide", true);
         c.slim = i.getBooleanExtra("slim", true);
         c.safari = i.getBooleanExtra("safari", false);
+        c.lsp = i.getBooleanExtra("lsp", false);
         c.homepage = i.getStringExtra("homepage");
         if (c.homepage == null) c.homepage = "";
         c.debug = i.getBooleanExtra("debug", false);
@@ -143,6 +146,7 @@ public final class Config {
         c.scrollHide = b.getBoolean("scroll_hide", true);
         c.slim = b.getBoolean("slim", true);
         c.safari = b.getBoolean("safari", false);
+        c.lsp = b.getBoolean("lsp", false);
         String h = b.getString("homepage");
         c.homepage = h == null ? "" : h;
         c.debug = b.getBoolean("debug", false);
@@ -207,6 +211,8 @@ public final class Config {
         if (v != null) c.slim = flag(v);
         v = m.get(K_SAFARI);
         if (v != null) c.safari = flag(v);
+        v = m.get(K_LSP);
+        if (v != null) c.lsp = flag(v);
         return cache(c);
     }
 

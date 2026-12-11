@@ -143,6 +143,18 @@ public final class UiPatcher {
         sRoot = root;
         sRes = res;
 
+        // LSPosed 管理器式底栏：一整条贴底、直角、不透明表面色，图标下面带小字。
+        // 它沿用玻璃那条管线（容器 alpha 归零 + 把内容自己重画上去），
+        // 只是把"玻璃"换成"实心表面"，所以先把生效值改成底部贴边、零圆角。
+        if (c.lsp) {
+            c.pos = 3;
+            c.radiusDp = 0;
+            c.insetDp = 0;
+            c.heightDp = 80;
+            c.slim = false;
+            c.safari = false;
+        }
+
         boolean cfgChanged = false;
         if (!c.key().equals(sLastKey)) {
             sLastKey = c.key();
@@ -278,21 +290,23 @@ public final class UiPatcher {
         final boolean safari2 = c.slim && c.safari;
         // Safari 样式压成一行：只有一行高度才整块落在 Chrome 的网页绘制区里，
         // 这样玻璃底才真的能透出网页文字和颜色（两行时上半行背后是窗口底色，透不了）。
-        final int fullH = hPx;
+        final int fullH = hPx + (c.lsp ? navGestureInset(root) : 0);
         BAR_IDS.add(id(res, "control_container"));
         BAR_IDS.add(id(res, "toolbar_container"));
         BAR_IDS.add(id(res, "toolbar"));
         markBarIds(id(res, "control_container"), id(res, "toolbar_container"), id(res, "toolbar"));
         sIdProgress = id(res, "toolbar_progress_bar_container");
         setHeight(ctrl, fullH);
-        setHeight(toolbarContainer, hPx);
-        setHeight(toolbar, hPx);
+        // LSPosed 式：上面 56dp 放 Chrome 原生图标，下面 24dp 给小字标签留位
+        final int rowH = c.lsp ? dp(root, 56) : hPx;
+        setHeight(toolbarContainer, rowH);
+        setHeight(toolbar, rowH);
         // 单行了，Chrome 自己的 56dp 工具栏正好铺满，不需要再贴顶。
         // 注意：不要给 toolbar 加 rightMargin 让位——Chrome 的工具栏内部按整宽摆位，
         // 一加 margin 内部 LinearLayout 会被压成负宽，地址栏连同 home 按钮一起不绘制。
         // 单行 Safari 干脆把 Chrome 那套工具栏整体藏掉，地址和按钮全部由我们自己画：
         // 只有这样玻璃才是真的透，而不是被 Chrome 的深色胶囊压在中间。
-        if (safari2 && toolbarContainer != null && toolbar != null) {
+        if ((safari2 || c.lsp) && toolbarContainer != null && toolbar != null) {
             // 全透 + 原生内容：
             // Chrome 的工具栏底和内容是同一棵 View 里画出来的，开 alpha 底就跟着回来，
             // 玻璃永远被压在下面。所以把整条按到 alpha=0（底消失，玻璃能透出网页），
@@ -313,9 +327,11 @@ public final class UiPatcher {
 
         // 2. 左右内缩（用 margin，不动 padding，避免把内容挤变形）
         final int gesture = navGestureInset(root);
-        int gap = dp(root, c.isFloating() ? Math.max(c.insetDp, 10) : c.insetDp);
+        if (c.lsp) sLspGesture = gesture;
+        // LSPosed 式底栏是整条贴边的，不留左右缝、不浮起来
+        int gap = c.lsp ? 0 : dp(root, c.isFloating() ? Math.max(c.insetDp, 10) : c.insetDp);
         // 玻璃卡离屏幕底留一点距离，浮起来才有卡片的感觉；留太多会露出一条窗口底色。
-        int vm = c.isFloating() ? dp(root, c.slim ? 20 : 14) + gesture : 0;
+        int vm = c.lsp ? 0 : (c.isFloating() ? dp(root, c.slim ? 20 : 14) + gesture : 0);
         View pill = ctrl;                     // control_container 的 layoutParams 稳定，Chrome 不会每帧重置
 
         // 2.1 极简模式：整条横贯的胶囊显得又厚又重，"背后是黑"就特别明显。
@@ -378,7 +394,8 @@ public final class UiPatcher {
         //    Chrome 的底色不在最外层 control_container 上，只刷一层会被内层不透明背景盖住，
         //    所以这一串容器一起刷，谁在最上面谁的圆角就露出来。
         float radius = dp(root, c.radiusDp);
-        if (radius <= 0f && c.isGlass()) radius = dp(root, 30);
+        if (c.lsp) radius = 0f;
+        else if (radius <= 0f && c.isGlass()) radius = dp(root, 30);
         else if (radius <= 0f && c.isFloating()) radius = dp(root, 24);
         int fill = c.color;
         if (c.isGlass()) {
@@ -1636,6 +1653,10 @@ public final class UiPatcher {
      */
     private static void drawGlassUnder(android.graphics.Canvas cv, int w, int h, float r, Config c) {
         if (!sBarActive) return;
+        if (c.lsp) {
+            drawLspBg(cv, w, h);
+            return;
+        }
         sClipPath.reset();
         sClipPath.addRoundRect(0f, 0f, (float) w, (float) h, r, r,
                 android.graphics.Path.Direction.CW);
@@ -1714,6 +1735,10 @@ public final class UiPatcher {
      * 这一层压在文字上面，但只碰到边缘几个像素，不影响地址栏可读性。
      */
     private static void drawGlassOver(android.graphics.Canvas cv, int w, int h, float r, Config c) {
+        if (c.lsp) {
+            drawLspLabels(cv, w, h, c);
+            return;
+        }
         int base = glassBase(c);
         sClipPath.reset();
         sClipPath.addRoundRect(0f, 0f, (float) w, (float) h, r, r,
@@ -1780,6 +1805,61 @@ public final class UiPatcher {
         sPaint.setShader(null);
 
         cv.restore();
+    }
+
+    // ------------------------------------------------------------ LSPosed 管理器式底栏
+
+    /** 手势条那一截的高度，画小字时要把这块让开。 */
+    static int sLspGesture;
+
+    /** 底：整条不透明表面色 + 顶边一条极淡分隔线，和上面的网页分干净。 */
+    private static void drawLspBg(android.graphics.Canvas cv, int w, int h) {
+        cv.drawColor(0xFF1D1B20);
+        sPaint.reset();
+        sPaint.setAntiAlias(true);
+        sPaint.setColor(0x1FFFFFFF);
+        cv.drawRect(0f, 0f, (float) w, 1.5f, sPaint);
+    }
+
+    /**
+     * 图标底下那排小字。LSPosed 管理器（Material 3 底栏）就是这个结构：
+     * 图标在上、标签在下，选中项整组换色。
+     * 小字位置不猜——直接跟着 Chrome 自己那四个控件的中心走。
+     */
+    private static void drawLspLabels(android.graphics.Canvas cv, int w, int h, Config c) {
+        android.content.res.Resources res = sRes;
+        if (res == null) return;
+        int d = (int) res.getDisplayMetrics().density;
+        View ctrl = sActiveCtrl;
+
+        String[] names = {"首页", "地址", "标签页", "更多"};
+        String[] ids = {"home_button", "location_bar", "tab_switcher_button", "menu_button"};
+        int[] cx = new int[4];
+        boolean[] hit = new boolean[4];
+        int[] base = new int[2];
+        if (ctrl != null) ctrl.getLocationOnScreen(base);
+        for (int i = 0; i < 4; i++) {
+            View v = ctrl == null ? null : find(ctrl, res, ids[i]);
+            if (v != null && v.getWidth() > 0 && v.getVisibility() == View.VISIBLE) {
+                int[] loc = new int[2];
+                v.getLocationOnScreen(loc);
+                cx[i] = loc[0] - base[0] + v.getWidth() / 2;
+                hit[i] = true;
+            }
+        }
+        // 兜底：某个控件找不到就按四等分排，至少不会挤成一坨
+        for (int i = 0; i < 4; i++) {
+            if (!hit[i]) cx[i] = (int) (w * (0.125f + 0.25f * i));
+        }
+
+        float y = (float) h - sLspGesture - 8f * d;
+        sPaint.reset();
+        sPaint.setAntiAlias(true);
+        sPaint.setTextAlign(android.graphics.Paint.Align.CENTER);
+        sPaint.setTypeface(android.graphics.Typeface.DEFAULT);
+        sPaint.setTextSize(10f * d);
+        sPaint.setColor(0xFFCAC4D0);
+        for (int i = 0; i < 4; i++) cv.drawText(names[i], (float) cx[i], y, sPaint);
     }
 
     /**
@@ -1912,7 +1992,7 @@ public final class UiPatcher {
             }
             if (c.isGlass()) {
                 drawGlassUnder(cv, w, h, r, c);
-                if (c.slim && c.safari) redrawBarContent(v, cv);
+                if ((c.slim && c.safari) || c.lsp) redrawBarContent(v, cv);
                 drawGlassOver(cv, w, h, r, c);
             } else if (fill != 0) {
                 if (r > 0f) {
