@@ -1,0 +1,23 @@
+# 构建产物
+build/
+*.apk
+*.idsig
+*.apk.idsig
+
+# 本地环境
+local.properties
+*.log
+*.iml
+.idea/
+.gradle/
+.vscode/
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 调试取证（截图、抓取的界面树）
+screenshots/
+*.png.bak
+ui*.xml
