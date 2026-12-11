@@ -1257,7 +1257,7 @@ public final class UiPatcher {
     private static final android.graphics.Paint sPaint =
             new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
     private static final android.graphics.RectF sRect = new android.graphics.RectF();
-    private static android.graphics.LinearGradient sGlossTop, sGlossBottom;
+    private static android.graphics.LinearGradient sGlossTop, sGlossMid, sGlossBottom;
     private static int sGlossW = -1, sGlossH = -1;
     private static int sGlassLog;
     private static android.graphics.BitmapShader sNoise;
@@ -1274,7 +1274,7 @@ public final class UiPatcher {
             for (int i = 0; i < px.length; i++) {
                 int v = rnd.nextInt(255);
                 // 磨砂颗粒要看得出来，太淡就只是一层灰膜；亮度随机、透明度也跟着抖
-                int a = 22 + rnd.nextInt(34);
+                int a = 6 + rnd.nextInt(12);
                 px[i] = (a << 24) | (v << 16) | (v << 8) | v;
             }
             bmp.setPixels(px, 0, n, 0, 0, n, n);
@@ -1605,8 +1605,29 @@ public final class UiPatcher {
      * 圆角裁剪在最后恢复，不会漏到卡片外面。
      */
     private static void drawGlass(android.graphics.Canvas cv, int w, int h, float r, Config c) {
+        drawGlassShadow(cv, w, h, r, c);
         drawGlassUnder(cv, w, h, r, c);
         drawGlassOver(cv, w, h, r, c);
+    }
+
+    /**
+     * 卡片外面的投影。玻璃是浮在页面上的，没有影子就是一坨贴纸。
+     * 用十几层很淡的描边堆出柔和扩散，比 setShadowLayer 在硬件画布上更稳。
+     */
+    private static void drawGlassShadow(android.graphics.Canvas cv, int w, int h, float r, Config c) {
+        if (!sBarActive) return;
+        sPaint.reset();
+        sPaint.setAntiAlias(true);
+        sPaint.setStyle(android.graphics.Paint.Style.STROKE);
+        int layers = 10;
+        for (int i = layers; i >= 1; i--) {
+            float g = i * 2.2f;
+            sPaint.setStrokeWidth(g * 2f);
+            sPaint.setColor(0x06000000);
+            sRect.set(-g, -g + g * 0.9f, (float) w + g, (float) h + g + g * 0.9f);
+            cv.drawRoundRect(sRect, r + g, r + g, sPaint);
+        }
+        sPaint.setStyle(android.graphics.Paint.Style.FILL);
     }
 
     /**
@@ -1630,7 +1651,7 @@ public final class UiPatcher {
         else if (alpha > cap) alpha = cap;
         // 单行卡整块都落在网页绘制区里，终于可以真的透下去。
         // 透明度压到 33%，底下的正文几乎原样能看见——图标和域名靠各自的反色光晕保证可读。
-        if (c.slim && c.safari) alpha = 0x55;
+        if (c.slim && c.safari) alpha = 0x1A;
         if (c.debug && (sGlassLog++ % 40) == 0) {
             XposedBridge.log(ModuleMain.TAG + " 画玻璃 " + w + "x" + h
                     + " r=" + (int) r + " alpha=" + Integer.toHexString(alpha)
@@ -1659,13 +1680,20 @@ public final class UiPatcher {
             sGlossW = w;
             sGlossH = h;
             boolean pale = luminance(base) > 170;
-            sGlossTop = new android.graphics.LinearGradient(0f, 0f, 0f, h * 0.38f,
-                    pale ? 0x33FFFFFF : 0x4DFFFFFF, 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP);
-            // 浅色玻璃的底部阴影是"落在地上的影子"，不能太重，否则卡片会发脏
-            sGlossBottom = new android.graphics.LinearGradient(0f, h * 0.70f, 0f, (float) h,
-                    0x00000000, pale ? 0x1A000000 : 0x33000000, android.graphics.Shader.TileMode.CLAMP);
+            // 顶部：光从上方射进厚玻璃，贴边最亮，往下迅速衰减。
+            // 只占上沿一小段，中间必须留白，否则整张卡就是一坨灰雾。
+            sGlossTop = new android.graphics.LinearGradient(0f, 0f, 0f, h * 0.09f,
+                    pale ? 0x30FFFFFF : 0x58FFFFFF, 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP);
+            // 中段：玻璃越厚光程越长，中间反而比两端沉半点，纵向才有"体积"
+            sGlossMid = new android.graphics.LinearGradient(0f, h * 0.30f, 0f, h * 0.80f,
+                    0x00000000, pale ? 0x0A000000 : 0x28000000, android.graphics.Shader.TileMode.CLAMP);
+            // 底部：页面/桌面把光反上来，下沿再亮一线——镜片感就来自这里
+            sGlossBottom = new android.graphics.LinearGradient(0f, h * 0.88f, 0f, (float) h,
+                    0x00FFFFFF, pale ? 0x26FFFFFF : 0x38FFFFFF, android.graphics.Shader.TileMode.CLAMP);
         }
         sPaint.setShader(sGlossTop);
+        cv.drawRect(sRect, sPaint);
+        sPaint.setShader(sGlossMid);
         cv.drawRect(sRect, sPaint);
         sPaint.setShader(sGlossBottom);
         cv.drawRect(sRect, sPaint);
@@ -1695,15 +1723,42 @@ public final class UiPatcher {
 
         sPaint.reset();
         sPaint.setAntiAlias(true);
+        boolean pale = luminance(base) > 170;
+        // Safari 悬浮卡：边缘永远是玻璃切边的白，不能跟着卡片基色走。
+        // （基色是恒定浅灰白，跟着它走会在深色网页上画成黑边，看着"没有折射"。）
+        if (c.slim && c.safari) pale = false;
 
-        // 亮边：玻璃的"厚度"，越亮的卡片边越淡
-        float sw = Math.max(3f, h * 0.014f);
+        // ① 切边：玻璃被"切开"的那一刀，必须细、锐、亮。
+        //    厚度的感觉来自这条切边 + 下面那圈暗壁，不是几道平行线；
+        //    平行线画多了眼睛会读成描边，反而像贴纸。
+        float rb = Math.max(8f, h * 0.16f);
         sPaint.setStyle(android.graphics.Paint.Style.STROKE);
-        sPaint.setStrokeWidth(sw);
-        sPaint.setColor(luminance(base) > 170 ? 0x33000000 : 0x8CFFFFFF);
-        sRect.set(sw / 2f, sw / 2f, w - sw / 2f, h - sw / 2f);
-        float rr = Math.max(0f, r - sw / 2f);
-        cv.drawRoundRect(sRect, rr, rr, sPaint);
+        sPaint.setStrokeWidth(2.4f);
+        sPaint.setColor(pale ? 0x30000000 : 0x9CFFFFFF);
+        sRect.set(1.4f, 1.4f, (float) w - 1.4f, (float) h - 1.4f);
+        cv.drawRoundRect(sRect, Math.max(0f, r - 1.4f), Math.max(0f, r - 1.4f), sPaint);
+
+        // ② 色散：厚玻璃边缘会把光拆开，外侧偏冷、内侧偏暖。
+        //    细到几乎看不见，但正是它让边缘不像"贴上去的描边"。
+        float cw = Math.max(1.2f, h * 0.006f);
+        sPaint.setStrokeWidth(cw);
+        sPaint.setColor(0x1E9FD4FF);
+        sRect.set(cw / 2f, cw / 2f, (float) w - cw / 2f, (float) h - cw / 2f);
+        cv.drawRoundRect(sRect, Math.max(0f, r - cw / 2f), Math.max(0f, r - cw / 2f), sPaint);
+        sPaint.setColor(0x14FFD9A8);
+        sRect.set(rb * 0.7f, rb * 0.7f, (float) w - rb * 0.7f, (float) h - rb * 0.7f);
+        float rrw = Math.max(0f, r - rb * 0.7f);
+        cv.drawRoundRect(sRect, rrw, rrw, sPaint);
+
+        // ③ 内壁：边缘往里沉下去一圈暗，玻璃才有"碗"的凹感。
+        //    这一圈是整块材质看起来有实体、不是一张膜的关键。
+        float iw = Math.max(4f, h * 0.018f);
+        sPaint.setStrokeWidth(iw);
+        sPaint.setColor(pale ? 0x1C000000 : 0x30000000);
+        sRect.set(rb, rb, (float) w - rb, (float) h - rb);
+        float ri = Math.max(0f, r - rb);
+        cv.drawRoundRect(sRect, ri, ri, sPaint);
+
         sPaint.setStyle(android.graphics.Paint.Style.FILL);
 
         // 顶部那道窄高光：液态玻璃最关键的一笔，
@@ -1711,9 +1766,17 @@ public final class UiPatcher {
         float hi = Math.max(2f, h * 0.010f);
         sPaint.setShader(new android.graphics.LinearGradient(
                 0f, 0f, 0f, hi * 3f,
-                luminance(base) > 170 ? 0x59FFFFFF : 0xB3FFFFFF, 0x00FFFFFF,
+                pale ? 0x59FFFFFF : 0xC0FFFFFF, 0x00FFFFFF,
                 android.graphics.Shader.TileMode.CLAMP));
         cv.drawRect(0f, 0f, (float) w, hi * 3f, sPaint);
+        sPaint.setShader(null);
+
+        // 下沿回光：和顶部呼应，玻璃才有"两面都在反光"的实体感
+        sPaint.setShader(new android.graphics.LinearGradient(
+                0f, h - hi * 3.4f, 0f, (float) h,
+                0x00FFFFFF, pale ? 0x3CFFFFFF : 0x66FFFFFF,
+                android.graphics.Shader.TileMode.CLAMP));
+        cv.drawRect(0f, h - hi * 3.4f, (float) w, (float) h, sPaint);
         sPaint.setShader(null);
 
         cv.restore();
